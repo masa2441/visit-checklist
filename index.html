@@ -1,0 +1,348 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="訪問準備チェック">
+<meta name="theme-color" content="#1e3a5f">
+<title>訪問準備チェックリスト</title>
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect fill='%231e3a5f' width='100' height='100' rx='20'/><text x='50' y='62' text-anchor='middle' font-size='50'>📋</text></svg>">
+<style>
+*{margin:0;padding:0;box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+body{font-family:'Hiragino Sans','Noto Sans JP',sans-serif;background:#f8fafc;overscroll-behavior:none;-webkit-font-smoothing:antialiased}
+input,textarea,select,button{font-family:inherit}
+::-webkit-scrollbar{display:none}
+@keyframes pulse{0%,100%{opacity:1}50%{opacity:0.4}}
+</style>
+</head>
+<body>
+<div id="root"></div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.2.0/umd/react.production.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.2.0/umd/react-dom.production.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.23.9/babel.min.js"></script>
+<script type="text/babel">
+const {useState,useRef,useCallback,useEffect} = React;
+
+// Storage
+const SK="visit-cl-v1";
+const save=(data)=>{try{localStorage.setItem(SK,JSON.stringify(data))}catch(e){console.error(e)}};
+const load=()=>{try{const d=localStorage.getItem(SK);return d?JSON.parse(d):null}catch{return null}};
+
+// Audio helpers
+async function blobToB64(url){try{const r=await fetch(url);const b=await r.blob();return new Promise(res=>{const rd=new FileReader();rd.onloadend=()=>res(rd.result);rd.readAsDataURL(b)})}catch{return null}}
+function b64ToUrl(b64){try{const p=b64.split(",");const m=p[0].match(/:(.*?);/)[1];const by=atob(p[1]);const a=new Uint8Array(by.length);for(let i=0;i<by.length;i++)a[i]=by.charCodeAt(i);return URL.createObjectURL(new Blob([a],{type:m}))}catch{return null}}
+
+// Constants
+const VT=[{id:"regular",label:"定期",color:"#2563eb",bg:"#eff6ff",icon:"🔵"},{id:"initial",label:"初診",color:"#059669",bg:"#ecfdf5",icon:"🟢"},{id:"discharge",label:"退院直後",color:"#d97706",bg:"#fffbeb",icon:"🟠"},{id:"endoflife",label:"看取り",color:"#9333ea",bg:"#faf5ff",icon:"🟣"}];
+const DDO={"持ち物":["膀胱留置カテーテル","BS針","BSチップ","アルコール綿","ヘキシジン","生食","カテーテルチップ"],"事前確認":["訪問服薬（薬局名）","採血予定","前回採血","確認事項"]};
+const BI=[{l:"バイタル測定器具（体温計・血圧計・SpO2）",c:"持ち物"},{l:"手袋・消毒液・マスク",c:"持ち物"},{l:"記録用紙・タブレット充電確認",c:"持ち物"},{l:"必要な薬剤・処置材料",c:"持ち物"},{l:"定期的に必要な物品の補充確認",c:"持ち物"},{l:"前回訪問記録の確認",c:"事前確認"},{l:"医師の指示内容を確認",c:"事前確認"},{l:"患者の状態変化・連絡事項の確認",c:"事前確認"},{l:"訪問時間・ルートの確認",c:"事前確認"},{l:"医師への報告事項メモ",c:"申し送り準備"},{l:"ご家族への連絡事項の確認",c:"申し送り準備"}];
+const II=[{l:"訪問同意書・居宅同意書・バイタルリンク同意書の回収",c:"初診対応"},{l:"後期・介護保険証・障害保険証・難病保険証の回収",c:"初診対応"},{l:"サマリー入力",c:"初診対応"},{l:"地図入力",c:"初診対応"},{l:"訪問服薬の申し送り・カルテ入力",c:"初診対応"},{l:"次回訪問ルート表入力",c:"初診対応"},{l:"カレンダー入力",c:"初診対応"},{l:"訪問看護指示書の作成",c:"初診対応"},{l:"初診申し送りカルテ入力",c:"初診対応"},{l:"バイタルリンク申し送りタスク",c:"初診対応"}];
+const DI=[{l:"処方日数の確認",c:"退院直後対応"},{l:"訪問看護指示書の作成",c:"退院直後対応"},{l:"次回訪問ルート表の入力",c:"退院直後対応"},{l:"認知度とADLの確認",c:"退院直後対応"},{l:"翌月カレンダーの入力",c:"退院直後対応"},{l:"診療情報提供書のスキャン",c:"退院直後対応"}];
+const EI=[{l:"担当チームへのタスク",c:"看取り対応"},{l:"HOT・IVH・カフティーポンプ・IVHポンプの回収連絡",c:"看取り対応"},{l:"次回カレンダー予定の削除",c:"看取り対応"},{l:"ケアマネージャー・訪問看護・薬局への報告",c:"看取り対応"}];
+const CC={"持ち物":{i:"🎒",cl:"#2563eb",bg:"#eff6ff"},"事前確認":{i:"📋",cl:"#059669",bg:"#ecfdf5"},"申し送り準備":{i:"💬",cl:"#d97706",bg:"#fffbeb"},"条件付き確認":{i:"⚡",cl:"#dc2626",bg:"#fef2f2"},"初診対応":{i:"🟢",cl:"#059669",bg:"#ecfdf5"},"退院直後対応":{i:"🟠",cl:"#d97706",bg:"#fffbeb"},"看取り対応":{i:"🟣",cl:"#9333ea",bg:"#faf5ff"},"持参物・準備":{i:"🧳",cl:"#0369a1",bg:"#e0f2fe"},"当日確認":{i:"🔍",cl:"#b45309",bg:"#fef3c7"},"申し送り・連絡":{i:"📞",cl:"#0f766e",bg:"#ccfbf1"},"処方確認":{i:"💊",cl:"#7c3aed",bg:"#ede9fe"},"注意点":{i:"🚨",cl:"#dc2626",bg:"#fef2f2"}};
+
+let _id=1000;
+const mkId=()=>`i${_id++}`;
+const stmp=(items)=>items.map(i=>({label:i.l,cat:i.c,id:mkId()}));
+
+function genCL(p){
+  const now=new Date();let list=stmp(BI);
+  if(p.hf)list.push({id:mkId(),label:"📠 訪問服薬FAX送信",cat:"条件付き確認"});
+  if(p.bt){let s=true;if(p.lb)s=(now-new Date(p.lb))/864e5>=150;if(s)list.push({id:mkId(),label:"🩸 定期血液検査",cat:"条件付き確認"});}
+  if(p.im&&p.im===(now.getMonth()+1))list.push({id:mkId(),label:"🪪 保険証類の更新確認",cat:"条件付き確認"});
+  if(p.vt==="initial")list.push(...stmp(II));
+  if(p.vt==="discharge")list.push(...stmp(DI));
+  if(p.vt==="endoflife")list.push(...stmp(EI));
+  if(p.ex)list.push(...p.ex.map(e=>({...e,id:mkId()})));
+  return list;
+}
+
+const S1={id:1,name:"サンプル患者 太郎",addr:"東京都○○区△△ 1-2-3",time:"09:00",vt:"regular",notes:"前回：血圧高め。減塩指導継続。",orders:"血圧測定必須。",hf:true,bt:true,lb:"2025-10-01",im:4,ex:[]};
+const S2={id:4,name:"（データ反映患者）",addr:"※住所を登録",time:"09:30",vt:"regular",notes:"尿道カテーテル留置中。独居。",orders:"尿道カテーテル管理。",hf:true,bt:true,lb:"2026-01-01",im:0,ex:[{label:"予備カテーテル",cat:"持参物・準備"},{label:"下腹部膨満感の有無",cat:"当日確認"},{label:"【訪看へ】皮膚トラブル確認",cat:"申し送り・連絡"},{label:"内科薬→本日処方必須",cat:"処方確認"},{label:"🔴 高：尿閉再発リスク",cat:"注意点"}]};
+const initP=()=>[{...S1,items:genCL(S1)},{...S2,items:genCL(S2)}];
+const EPF={name:"",addr:"",time:"",vt:"regular",notes:"",orders:"",hf:false,bt:false,lb:"",im:0};
+
+function useRec(){
+  const mr=useRef(null);const ch=useRef([]);const[rec,setRec]=useState(false);
+  const start=useCallback(async()=>{try{const s=await navigator.mediaDevices.getUserMedia({audio:true});const m=new MediaRecorder(s);ch.current=[];m.ondataavailable=e=>{if(e.data.size>0)ch.current.push(e.data)};m.start();mr.current=m;setRec(true)}catch(e){alert("マイクへのアクセスを許可してください")};},[]);
+  const stop=useCallback(()=>new Promise(res=>{const m=mr.current;if(!m||m.state==="inactive"){res(null);return;}m.onstop=()=>{const b=new Blob(ch.current,{type:"audio/webm"});const u=URL.createObjectURL(b);m.stream.getTracks().forEach(t=>t.stop());setRec(false);res({url:u,time:new Date().toLocaleTimeString("ja-JP",{hour:"2-digit",minute:"2-digit"})})};m.stop()}),[]);
+  return{rec,start,stop};
+}
+
+function App(){
+  const[pts,setPts]=useState([]);
+  const[sel,setSel]=useState(null);
+  const[chk,setChk]=useState({});
+  const[showPF,setShowPF]=useState(false);
+  const[fd,setFd]=useState(EPF);
+  const[eid,setEid]=useState(null);
+  const[ied,setIed]=useState(null);
+  const[iet,setIet]=useState("");
+  const[did,setDid]=useState(null);
+  const[ac,setAc]=useState(null);
+  const[adv,setAdv]=useState("");
+  const[aft,setAft]=useState("");
+  const[recs,setRecs]=useState({});
+  const[sbar,setSbar]=useState({});
+  const[ss,setSs]=useState(null);
+  const[proc,setProc]=useState({});
+  const[view,setView]=useState("list");
+  const[loaded,setLoaded]=useState(false);
+  const[saving,setSaving]=useState(false);
+  const[showRst,setShowRst]=useState(false);
+  const rc=useRec();
+  const[rPid,setRPid]=useState(null);
+  const sp=pts.find(p=>p.id===sel);
+  const now=new Date();
+
+  // Load
+  useEffect(()=>{(async()=>{const d=load();if(d){if(d.pts)setPts(d.pts);else setPts(initP());if(d.chk)setChk(d.chk);if(d.sbar)setSbar(d.sbar);if(d.proc)setProc(d.proc);if(d.recs){const r={};for(const k of Object.keys(d.recs)){r[k]=d.recs[k].map(x=>({...x,url:x.b64?b64ToUrl(x.b64):x.url}))}setRecs(r)}if(d._id)_id=d._id}else setPts(initP());setLoaded(true)})()},[]);
+
+  // Save
+  useEffect(()=>{if(!loaded)return;const t=setTimeout(async()=>{setSaving(true);const rs={};for(const k of Object.keys(recs)){rs[k]=[];for(const r of recs[k]){let b=r.b64||null;if(!b&&r.url)b=await blobToB64(r.url);rs[k].push({time:r.time,b64:b})}}save({pts,chk,sbar,proc,recs:rs,_id});setSaving(false)},600);return()=>clearTimeout(t)},[pts,chk,sbar,proc,recs,loaded]);
+
+  const rst=()=>{localStorage.removeItem(SK);setPts(initP());setChk({});setSbar({});setProc({});setRecs({});setShowRst(false)};
+
+  if(!loaded)return React.createElement("div",{style:{display:"flex",alignItems:"center",justifyContent:"center",minHeight:"100vh",background:"#f8fafc"}},React.createElement("div",{style:{textAlign:"center"}},React.createElement("div",{style:{fontSize:32,marginBottom:8}},"📋"),React.createElement("div",{style:{fontSize:14,color:"#666"}},"読み込み中...")));
+
+  const gc=pid=>chk[pid]||{};
+  const tgl=(pid,iid)=>{if(ied)return;setChk(p=>({...p,[pid]:{...(p[pid]||{}),[iid]:!(p[pid]||{})[iid]}}))};
+  const gProg=p=>{const c=gc(p.id);const d=(p.items||[]).filter(i=>c[i.id]).length;const t=(p.items||[]).length;return{d,t,pct:t?Math.round(d/t*100):0}};
+  const uI=(pid,fn)=>setPts(ps=>ps.map(p=>p.id===pid?{...p,items:fn(p.items||[])}:p));
+  const mv=(pid,iid,dir)=>uI(pid,items=>{const idx=items.findIndex(i=>i.id===iid);if(idx<0)return items;const ni=idx+dir;if(ni<0||ni>=items.length||items[idx].cat!==items[ni].cat)return items;const a=[...items];[a[idx],a[ni]]=[a[ni],a[idx]];return a});
+  const dl=(pid,iid)=>{uI(pid,items=>items.filter(i=>i.id!==iid));setDid(null)};
+  const uL=(pid,iid,l)=>uI(pid,items=>items.map(i=>i.id===iid?{...i,label:l}:i));
+  const sIE=(pid,iid)=>{const t=iet.trim();if(t)uL(pid,iid,t);setIed(null)};
+  const aI=(pid,cat,label)=>uI(pid,items=>[...items,{id:mkId(),label,cat}]);
+  const hAI=(pid,cat)=>{const l=adv==="__custom__"?aft.trim():adv;if(!l)return;aI(pid,cat,l);setAc(null);setAdv("");setAft("")};
+  const stRec=async pid=>{setRPid(pid);await rc.start()};
+  const spRec=async()=>{const r=await rc.stop();if(r&&rPid)setRecs(p=>({...p,[rPid]:[...(p[rPid]||[]),r]}));setRPid(null)};
+  const dRec=(pid,i)=>setRecs(p=>({...p,[pid]:(p[pid]||[]).filter((_,j)=>j!==i)}));
+  const gS=pid=>sbar[pid]||{s:"",b:"",a:"",r:""};
+  const sS=(pid,f,v)=>setSbar(p=>({...p,[pid]:{...gS(pid),[f]:v}}));
+  const gP=pid=>proc[pid]||{fax:false,specimen:false,docs:false,exit:false};
+  const tP=(pid,f)=>setProc(p=>({...p,[pid]:{...gP(pid),[f]:!gP(pid)[f]}}));
+  const savePt=()=>{if(!fd.name.trim())return;if(eid)setPts(p=>p.map(pt=>pt.id===eid?{...pt,...fd}:pt));else{const np={...fd,id:Date.now(),ex:[]};setPts(p=>[...p,{...np,items:genCL(np)}])}setEid(null);setFd(EPF);setShowPF(false)};
+  const delPt=id=>{setPts(p=>p.filter(pt=>pt.id!==id));if(sel===id){setSel(null);setView("list")}};
+  const oE=p=>{setEid(p.id);setFd({name:p.name,addr:p.addr,time:p.time,vt:p.vt,notes:p.notes,orders:p.orders,hf:p.hf,bt:p.bt,lb:p.lb,im:p.im});setShowPF(true)};
+  const vi=id=>VT.find(v=>v.id===id)||VT[0];
+
+  const SB=()=>saving?React.createElement("div",{style:{position:"fixed",top:8,right:8,background:"#059669",color:"#fff",fontSize:10,padding:"3px 8px",borderRadius:10,zIndex:200}},"💾 保存中..."):null;
+
+  const BN=()=>React.createElement("div",{style:{position:"fixed",bottom:0,left:"50%",transform:"translateX(-50%)",width:"100%",maxWidth:480,background:"#fff",borderTop:"1px solid #e2e8f0",display:"flex",zIndex:60,paddingBottom:"env(safe-area-inset-bottom,8px)"}},
+    [{id:"list",ic:"🏠",lb:"患者一覧"},{id:"sbar",ic:"📋",lb:"SBAR報告"},{id:"debrief",ic:"✅",lb:"処理残り"}].map(t=>
+      React.createElement("button",{key:t.id,onClick:()=>{setView(t.id);if(t.id==="list")setSel(null)},style:{flex:1,padding:"8px 0 4px",background:"none",border:"none",cursor:"pointer",display:"flex",flexDirection:"column",alignItems:"center",gap:2,color:view===t.id?"#2563eb":"#94a3b8",fontWeight:view===t.id?700:400}},
+        React.createElement("span",{style:{fontSize:20}},t.ic),React.createElement("span",{style:{fontSize:10}},t.lb)))
+  );
+
+  // ═══ SBAR ═══
+  if(view==="sbar"){
+    const sp2=ss?pts.find(p=>p.id===ss):null;
+    const flds=[{k:"s",l:"S — 状況",ph:"現在の状況は？",cl:"#dc2626"},{k:"b",l:"B — 背景",ph:"関連する背景情報は？",cl:"#d97706"},{k:"a",l:"A — 評価",ph:"あなたの評価は？",cl:"#2563eb"},{k:"r",l:"R — 提案",ph:"何を提案するか？",cl:"#059669"}];
+    return React.createElement("div",{style:{maxWidth:480,margin:"0 auto",minHeight:"100vh",background:"#f8fafc",paddingBottom:70}},
+      React.createElement(SB),
+      React.createElement("div",{style:{background:"linear-gradient(135deg,#1e3a5f,#2d5a87)",color:"#fff",padding:"24px 20px 18px",borderRadius:"0 0 24px 24px"}},
+        React.createElement("div",{style:{fontSize:11,letterSpacing:3,opacity:0.6,textTransform:"uppercase"}},"SBAR Report"),
+        React.createElement("h1",{style:{fontSize:22,fontWeight:700,margin:"4px 0 0"}},"医師への報告テンプレート")),
+      React.createElement("div",{style:{padding:"12px 16px"}},
+        React.createElement("div",{style:{fontSize:13,fontWeight:600,color:"#555",marginBottom:6}},"患者を選択"),
+        React.createElement("div",{style:{display:"flex",gap:8,flexWrap:"wrap"}},pts.map(p=>
+          React.createElement("button",{key:p.id,onClick:()=>setSs(p.id),style:{padding:"8px 14px",borderRadius:12,border:ss===p.id?"2px solid #2563eb":"2px solid #e2e8f0",background:ss===p.id?"#eff6ff":"#fff",color:ss===p.id?"#2563eb":"#555",fontWeight:600,fontSize:13,cursor:"pointer"}},p.name)))),
+      sp2&&React.createElement("div",{style:{padding:"0 16px"}},
+        React.createElement("div",{style:{background:"#fff",borderRadius:14,padding:"12px 14px",marginBottom:12,boxShadow:"0 1px 6px rgba(0,0,0,0.05)",display:"flex",alignItems:"center",gap:10}},
+          React.createElement("span",{style:{fontSize:20}},"🎤"),React.createElement("span",{style:{flex:1,fontSize:13,color:"#555"}},"キーボードの🎤ボタンで音声入力できます")),
+        flds.map(f=>React.createElement("div",{key:f.k,style:{marginBottom:12}},
+          React.createElement("div",{style:{fontSize:14,fontWeight:700,color:f.cl,marginBottom:6,display:"flex",alignItems:"center",gap:6}},
+            React.createElement("div",{style:{width:4,height:20,borderRadius:2,background:f.cl}}),f.l),
+          React.createElement("textarea",{value:gS(sp2.id)[f.k],onChange:e=>sS(sp2.id,f.k,e.target.value),placeholder:f.ph,rows:3,style:{width:"100%",padding:"10px 12px",border:"2px solid #e5e7eb",borderRadius:12,fontSize:14,resize:"vertical",boxSizing:"border-box"}}))),
+        (gS(sp2.id).s||gS(sp2.id).b||gS(sp2.id).a||gS(sp2.id).r)&&React.createElement("div",{style:{background:"#fff",borderRadius:14,padding:14,marginBottom:12,boxShadow:"0 1px 6px rgba(0,0,0,0.05)",borderLeft:"4px solid #2563eb"}},
+          React.createElement("div",{style:{fontSize:13,fontWeight:700,color:"#1e293b",marginBottom:8}},`📄 報告プレビュー — ${sp2.name}`),
+          flds.map(f=>{const v=gS(sp2.id)[f.k];if(!v)return null;return React.createElement("div",{key:f.k,style:{marginBottom:6}},React.createElement("span",{style:{fontSize:12,fontWeight:700,color:f.cl}},f.l.split("—")[0].trim()+"："),React.createElement("span",{style:{fontSize:12,color:"#333"}},v))}))),
+      React.createElement(BN));
+  }
+
+  // ═══ DEBRIEF ═══
+  if(view==="debrief"){
+    const pi=[{k:"fax",l:"処方箋FAX送信",ic:"📠",d:"医事課への申し送り完了"},{k:"specimen",l:"検体提出",ic:"🧪",d:"採血スピッツ・尿検体の提出"},{k:"docs",l:"書類処理",ic:"📄",d:"紹介状・指示書・報告書"},{k:"exit",l:"退室時確認",ic:"🚪",d:"廃棄物回収・忘れ物なし"}];
+    const ad=pts.every(p=>{const pr=gP(p.id);return pi.every(i=>pr[i.k])});
+    const cc=pts.filter(p=>{const pr=gP(p.id);return pi.every(i=>pr[i.k])}).length;
+    return React.createElement("div",{style:{maxWidth:480,margin:"0 auto",minHeight:"100vh",background:"#f8fafc",paddingBottom:70}},
+      React.createElement(SB),
+      React.createElement("div",{style:{background:"linear-gradient(135deg,#1e3a5f,#2d5a87)",color:"#fff",padding:"24px 20px 18px",borderRadius:"0 0 24px 24px"}},
+        React.createElement("div",{style:{fontSize:11,letterSpacing:3,opacity:0.6,textTransform:"uppercase"}},"End of Day Debrief"),
+        React.createElement("h1",{style:{fontSize:22,fontWeight:700,margin:"4px 0 0"}},"処理残りチェック")),
+      React.createElement("div",{style:{display:"flex",gap:10,padding:"16px 16px 0"}},
+        [{l:"患者数",v:pts.length,c:"#1e3a5f"},{l:"完了",v:cc,c:"#059669"},{l:"状態",v:ad?"全完了":"残あり",c:ad?"#059669":"#dc2626"}].map(s=>
+          React.createElement("div",{key:s.l,style:{flex:1,background:"#fff",borderRadius:14,padding:"12px 8px",textAlign:"center",boxShadow:"0 1px 8px rgba(0,0,0,0.06)"}},
+            React.createElement("div",{style:{fontSize:22,fontWeight:800,color:s.c}},s.v),React.createElement("div",{style:{fontSize:11,color:"#666"}},s.l)))),
+      React.createElement("div",{style:{padding:16}},
+        pts.map(p=>{const pr=gP(p.id);const pd=pi.every(i=>pr[i.k]);const dc=pi.filter(i=>pr[i.k]).length;const rs=recs[p.id]||[];
+          return React.createElement("div",{key:p.id,style:{background:"#fff",borderRadius:16,padding:16,marginBottom:12,boxShadow:"0 2px 12px rgba(0,0,0,0.06)",border:pd?"2px solid #059669":"2px solid transparent"}},
+            React.createElement("div",{style:{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:10}},
+              React.createElement("div",null,React.createElement("div",{style:{fontSize:16,fontWeight:700}},""+p.name),React.createElement("div",{style:{fontSize:12,color:"#888"}},"🕐 "+p.time)),
+              React.createElement("div",{style:{fontSize:13,fontWeight:700,color:pd?"#059669":"#dc2626"}},pd?"✓ 完了":`${dc}/${pi.length}`)),
+            pi.map(item=>React.createElement("div",{key:item.k,onClick:()=>tP(p.id,item.k),style:{display:"flex",alignItems:"center",gap:10,padding:"10px 12px",borderRadius:10,marginBottom:4,background:pr[item.k]?"#ecfdf5":"#f9fafb",cursor:"pointer",border:pr[item.k]?"1.5px solid #05966933":"1.5px solid transparent"}},
+              React.createElement("div",{style:{width:24,height:24,borderRadius:6,border:pr[item.k]?"2px solid #059669":"2px solid #d1d5db",background:pr[item.k]?"#059669":"#fff",display:"flex",alignItems:"center",justifyContent:"center",flexShrink:0}},pr[item.k]&&React.createElement("span",{style:{color:"#fff",fontSize:13,fontWeight:700}},"✓")),
+              React.createElement("span",{style:{fontSize:16,flexShrink:0}},item.ic),
+              React.createElement("div",{style:{flex:1}},React.createElement("div",{style:{fontSize:13,fontWeight:600,color:pr[item.k]?"#059669":"#333"}},item.l),React.createElement("div",{style:{fontSize:11,color:"#999"}},item.d)))),
+            rs.length>0&&React.createElement("div",{style:{marginTop:8,padding:"8px 10px",background:"#f1f5f9",borderRadius:10}},
+              React.createElement("div",{style:{fontSize:11,fontWeight:600,color:"#555",marginBottom:4}},`🎤 音声メモ (${rs.length}件)`),
+              rs.map((r,i)=>React.createElement("div",{key:i,style:{display:"flex",alignItems:"center",gap:6,marginBottom:4}},
+                React.createElement("span",{style:{fontSize:10,color:"#888"}},r.time),React.createElement("audio",{src:r.url,controls:true,style:{height:28,flex:1}})))))}),
+        ad&&React.createElement("div",{style:{background:"#059669",borderRadius:14,padding:16,textAlign:"center",color:"#fff"}},
+          React.createElement("div",{style:{fontSize:24,fontWeight:800}},"✓ 全完了"),React.createElement("div",{style:{fontSize:13,opacity:0.9}},"お疲れさまでした！"))),
+      React.createElement(BN));
+  }
+
+  // ═══ PATIENT LIST ═══
+  if(view==="list"&&!sel){
+    const comp=pts.filter(p=>gProg(p).pct===100).length;
+    return React.createElement("div",{style:{maxWidth:480,margin:"0 auto",minHeight:"100vh",background:"linear-gradient(160deg,#f0f4ff 0%,#faf5ff 50%,#fff5f5 100%)",paddingBottom:70}},
+      React.createElement(SB),
+      React.createElement("div",{style:{background:"linear-gradient(135deg,#1e3a5f,#2d5a87)",color:"#fff",padding:"28px 20px 22px",borderRadius:"0 0 24px 24px",boxShadow:"0 4px 20px rgba(30,58,95,0.3)"}},
+        React.createElement("div",{style:{display:"flex",justifyContent:"space-between",alignItems:"flex-start"}},
+          React.createElement("div",null,React.createElement("div",{style:{fontSize:11,letterSpacing:3,opacity:0.7,textTransform:"uppercase"}},"Home Visit Assistant"),React.createElement("h1",{style:{fontSize:22,fontWeight:700,margin:0}},"訪問準備チェックリスト")),
+          React.createElement("button",{onClick:()=>setShowRst(true),style:{background:"rgba(255,255,255,0.15)",border:"none",color:"#fff",padding:"4px 10px",borderRadius:8,fontSize:11,cursor:"pointer",opacity:0.7}},"🔄 リセット")),
+        React.createElement("div",{style:{fontSize:13,marginTop:8,opacity:0.85}},now.toLocaleDateString("ja-JP",{year:"numeric",month:"long",day:"numeric",weekday:"long"})),
+        React.createElement("div",{style:{fontSize:11,marginTop:4,opacity:0.6}},"💾 データは自動保存されます")),
+      React.createElement("div",{style:{display:"flex",gap:10,padding:"16px 16px 0"}},
+        [{l:"訪問",v:pts.length+"件",c:"#1e3a5f"},{l:"準備完了",v:comp+"件",c:"#059669"},{l:"未完了",v:(pts.length-comp)+"件",c:"#dc2626"}].map(s=>
+          React.createElement("div",{key:s.l,style:{flex:1,background:"#fff",borderRadius:14,padding:"12px 8px",textAlign:"center",boxShadow:"0 1px 8px rgba(0,0,0,0.06)"}},
+            React.createElement("div",{style:{fontSize:22,fontWeight:800,color:s.c}},s.v),React.createElement("div",{style:{fontSize:11,color:"#666",marginTop:2}},s.l)))),
+      React.createElement("div",{style:{padding:"12px 16px 8px"}},
+        pts.map((p,idx)=>{const prog=gProg(p);const done=prog.pct===100;const vt=vi(p.vt);const rs=recs[p.id]||[];
+          return React.createElement("div",{key:p.id,onClick:()=>{setSel(p.id);setView("list")},style:{background:"#fff",borderRadius:16,padding:16,marginBottom:12,boxShadow:"0 2px 12px rgba(0,0,0,0.06)",border:done?"2px solid #059669":"2px solid transparent",cursor:"pointer",position:"relative"}},
+            done&&React.createElement("div",{style:{position:"absolute",top:-8,right:12,background:"#059669",color:"#fff",fontSize:11,fontWeight:700,padding:"2px 10px",borderRadius:20}},"✓ 準備完了"),
+            React.createElement("div",{style:{display:"flex",justifyContent:"space-between",alignItems:"flex-start"}},
+              React.createElement("div",{style:{flex:1}},
+                React.createElement("div",{style:{display:"flex",alignItems:"center",gap:8,marginBottom:4,flexWrap:"wrap"}},
+                  React.createElement("span",{style:{fontSize:13,color:"#1e3a5f",fontWeight:700}},"🕐 "+p.time),
+                  React.createElement("span",{style:{fontSize:11,fontWeight:700,color:vt.color,background:vt.bg,padding:"1px 8px",borderRadius:10}},vt.icon+" "+vt.label),
+                  rs.length>0&&React.createElement("span",{style:{fontSize:10,background:"#eff6ff",color:"#2563eb",padding:"1px 6px",borderRadius:6,fontWeight:600}},"🎤"+rs.length)),
+                React.createElement("div",{style:{fontSize:17,fontWeight:700,color:"#1a1a2e"}},p.name),
+                React.createElement("div",{style:{fontSize:12,color:"#888",marginTop:4}},"📍 "+p.addr)),
+              React.createElement("div",{style:{display:"flex",gap:4},onClick:e=>e.stopPropagation()},
+                React.createElement("button",{onClick:()=>oE(p),style:{background:"#f3f4f6",border:"none",borderRadius:8,width:34,height:34,cursor:"pointer",fontSize:14,display:"flex",alignItems:"center",justifyContent:"center"}},"✏️"),
+                React.createElement("button",{onClick:()=>delPt(p.id),style:{background:"#fef2f2",border:"none",borderRadius:8,width:34,height:34,cursor:"pointer",fontSize:14,display:"flex",alignItems:"center",justifyContent:"center"}},"🗑"))),
+            React.createElement("div",{style:{marginTop:12}},
+              React.createElement("div",{style:{display:"flex",justifyContent:"space-between",fontSize:11,color:"#888",marginBottom:4}},React.createElement("span",null,"進捗"),React.createElement("span",{style:{fontWeight:700,color:done?"#059669":"#1e3a5f"}},prog.d+"/"+prog.t)),
+              React.createElement("div",{style:{background:"#f0f0f0",borderRadius:6,height:8,overflow:"hidden"}},React.createElement("div",{style:{background:done?"#059669":"linear-gradient(90deg,#2563eb,#7c3aed)",height:"100%",width:prog.pct+"%",borderRadius:6,transition:"width 0.4s"}}))))}),
+        React.createElement("button",{onClick:()=>{setEid(null);setFd(EPF);setShowPF(true)},style:{width:"100%",padding:14,background:"transparent",border:"2px dashed #c4b5fd",borderRadius:16,color:"#7c3aed",fontWeight:700,fontSize:15,cursor:"pointer",display:"flex",alignItems:"center",justifyContent:"center",gap:8}},"+  患者を追加")),
+      showPF&&React.createElement(PFM,{fd,setFd,eid,onSave:savePt,onClose:()=>setShowPF(false)}),
+      showRst&&React.createElement("div",{style:{position:"fixed",inset:0,background:"rgba(0,0,0,0.5)",display:"flex",alignItems:"center",justifyContent:"center",zIndex:200}},
+        React.createElement("div",{style:{background:"#fff",borderRadius:20,padding:24,maxWidth:320,textAlign:"center"}},
+          React.createElement("div",{style:{fontSize:20,marginBottom:8}},"⚠️"),
+          React.createElement("div",{style:{fontSize:16,fontWeight:700,marginBottom:8}},"データをリセットしますか？"),
+          React.createElement("div",{style:{fontSize:13,color:"#666",marginBottom:16}},"すべてのデータが削除されます"),
+          React.createElement("div",{style:{display:"flex",gap:8}},
+            React.createElement("button",{onClick:()=>setShowRst(false),style:{flex:1,padding:12,background:"#f3f4f6",border:"none",borderRadius:12,fontWeight:600,fontSize:14,cursor:"pointer"}},"キャンセル"),
+            React.createElement("button",{onClick:rst,style:{flex:1,padding:12,background:"#dc2626",color:"#fff",border:"none",borderRadius:12,fontWeight:700,fontSize:14,cursor:"pointer"}},"リセット")))),
+      React.createElement(BN));
+  }
+
+  // ═══ CHECKLIST DETAIL ═══
+  if(!sp){setView("list");return null}
+  const items=sp.items||[];const pC=gc(sel);const prog=gProg(sp);const vt=vi(sp.vt);
+  const co=[];const gr={};items.forEach(item=>{if(!gr[item.cat]){gr[item.cat]=[];co.push(item.cat)}gr[item.cat].push(item)});
+  const pR=recs[sel]||[];
+  return React.createElement("div",{style:{maxWidth:480,margin:"0 auto",minHeight:"100vh",background:"linear-gradient(160deg,#f0f4ff,#faf5ff,#fff5f5)",paddingBottom:70}},
+    React.createElement(SB),
+    React.createElement("div",{style:{background:"linear-gradient(135deg,#1e3a5f,#2d5a87)",color:"#fff",padding:"20px 16px 18px",borderRadius:"0 0 24px 24px"}},
+      React.createElement("div",{style:{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:10}},
+        React.createElement("button",{onClick:()=>{setSel(null);setView("list");setIed(null);setAc(null);setDid(null)},style:{background:"rgba(255,255,255,0.15)",border:"none",color:"#fff",padding:"6px 14px",borderRadius:20,fontSize:13,cursor:"pointer"}},"← 一覧"),
+        React.createElement("span",{style:{fontSize:12,fontWeight:700,background:vt.bg,color:vt.color,padding:"3px 10px",borderRadius:12}},vt.icon+" "+vt.label)),
+      React.createElement("div",{style:{display:"flex",justifyContent:"space-between",alignItems:"flex-start"}},
+        React.createElement("div",null,React.createElement("div",{style:{fontSize:20,fontWeight:700}},sp.name),React.createElement("div",{style:{fontSize:13,opacity:0.85,marginTop:4}},"🕐 "+sp.time+" 📍 "+sp.addr)),
+        React.createElement("div",{style:{textAlign:"center",background:"rgba(255,255,255,0.15)",borderRadius:14,padding:"8px 14px"}},React.createElement("div",{style:{fontSize:24,fontWeight:800}},prog.pct+"%"),React.createElement("div",{style:{fontSize:10,opacity:0.8}},"完了"))),
+      React.createElement("div",{style:{marginTop:12,background:"rgba(255,255,255,0.2)",borderRadius:6,height:8}},React.createElement("div",{style:{background:prog.pct===100?"#4ade80":"#fff",height:"100%",width:prog.pct+"%",borderRadius:6,transition:"width 0.4s"}}))),
+    React.createElement("div",{style:{padding:"12px 16px 0"}},
+      sp.notes&&React.createElement("div",{style:{background:"#fff",borderRadius:14,padding:"12px 14px",marginBottom:8,boxShadow:"0 1px 6px rgba(0,0,0,0.05)",borderLeft:"4px solid #2563eb"}},React.createElement("div",{style:{fontSize:12,fontWeight:700,color:"#2563eb",marginBottom:4}},"📝 メモ"),React.createElement("div",{style:{fontSize:14,color:"#333",lineHeight:1.6,whiteSpace:"pre-wrap"}},sp.notes)),
+      sp.orders&&React.createElement("div",{style:{background:"#fff",borderRadius:14,padding:"12px 14px",marginBottom:8,boxShadow:"0 1px 6px rgba(0,0,0,0.05)",borderLeft:"4px solid #dc2626"}},React.createElement("div",{style:{fontSize:12,fontWeight:700,color:"#dc2626",marginBottom:4}},"⚠️ 医師の指示"),React.createElement("div",{style:{fontSize:14,color:"#333",lineHeight:1.6,whiteSpace:"pre-wrap"}},sp.orders)),
+      React.createElement("div",{style:{background:"#fff",borderRadius:14,padding:"12px 14px",marginBottom:8,boxShadow:"0 1px 6px rgba(0,0,0,0.05)",borderLeft:"4px solid #2563eb"}},
+        React.createElement("div",{style:{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:pR.length?8:0}},
+          React.createElement("div",{style:{fontSize:13,fontWeight:700,color:"#2563eb"}},"🎤 音声メモ"),
+          rc.rec&&rPid===sel?React.createElement("button",{onClick:spRec,style:{background:"#dc2626",color:"#fff",border:"none",borderRadius:20,padding:"8px 18px",fontSize:13,fontWeight:700,cursor:"pointer",display:"flex",alignItems:"center",gap:6}},React.createElement("span",{style:{width:8,height:8,borderRadius:4,background:"#fff",animation:"pulse 1s infinite"}})," 録音停止"):
+          React.createElement("button",{onClick:()=>stRec(sel),style:{background:"#2563eb",color:"#fff",border:"none",borderRadius:20,padding:"8px 18px",fontSize:13,fontWeight:700,cursor:"pointer"}},"🎙 録音開始")),
+        pR.map((r,i)=>React.createElement("div",{key:i,style:{display:"flex",alignItems:"center",gap:8,marginBottom:4,paddingTop:i===0?6:0,borderTop:i===0?"1px solid #f0f0f0":"none"}},
+          React.createElement("span",{style:{fontSize:11,color:"#888",flexShrink:0}},r.time),React.createElement("audio",{src:r.url,controls:true,style:{height:32,flex:1}}),
+          React.createElement("button",{onClick:()=>dRec(sel,i),style:{background:"#fef2f2",border:"none",borderRadius:6,width:28,height:28,cursor:"pointer",fontSize:12,display:"flex",alignItems:"center",justifyContent:"center",flexShrink:0}},"✕"))))),
+    React.createElement("div",{style:{padding:"4px 16px 80px"}},
+      co.map(cat=>{const ci=gr[cat];const cf=CC[cat]||{i:"📌",cl:"#6b7280",bg:"#f9fafb"};const cd=ci.filter(i=>pC[i.id]).length;const iw=cat==="注意点";const hd=!!DDO[cat];const ia=ac===cat;
+        return React.createElement("div",{key:cat,style:{marginBottom:16}},
+          React.createElement("div",{style:{display:"flex",alignItems:"center",justifyContent:"space-between",marginBottom:8,padding:"0 2px"}},
+            React.createElement("div",{style:{display:"flex",alignItems:"center",gap:6}},React.createElement("span",{style:{fontSize:16}},cf.i),React.createElement("span",{style:{fontSize:14,fontWeight:700,color:cf.cl}},cat)),
+            React.createElement("div",{style:{display:"flex",alignItems:"center",gap:8}},React.createElement("span",{style:{fontSize:12,color:"#999"}},cd+"/"+ci.length),
+              React.createElement("button",{onClick:()=>{setAc(ia?null:cat);setAdv("");setAft("")},style:{background:cf.bg,border:`1.5px solid ${cf.cl}44`,borderRadius:8,width:30,height:30,cursor:"pointer",fontSize:16,display:"flex",alignItems:"center",justifyContent:"center",color:cf.cl,fontWeight:700}},"+"))),
+          ci.map(item=>{const ck=!!pC[item.id];const ie=ied===item.id;const id2=did===item.id;const bg=iw&&!ck?"#fef2f2":ck?cf.bg:"#fff";
+            if(id2)return React.createElement("div",{key:item.id,style:{background:"#fef2f2",borderRadius:12,padding:"12px 14px",marginBottom:6,border:"1.5px solid #fca5a5",display:"flex",alignItems:"center",justifyContent:"space-between"}},
+              React.createElement("span",{style:{fontSize:13,color:"#dc2626",fontWeight:600}},"削除？"),
+              React.createElement("div",{style:{display:"flex",gap:6}},
+                React.createElement("button",{onClick:()=>dl(sel,item.id),style:{background:"#dc2626",color:"#fff",border:"none",borderRadius:10,padding:"8px 16px",fontSize:14,fontWeight:700,cursor:"pointer"}},"削除"),
+                React.createElement("button",{onClick:()=>setDid(null),style:{background:"#fff",border:"1px solid #d1d5db",borderRadius:10,padding:"8px 12px",fontSize:14,cursor:"pointer"}},"戻る")));
+            return React.createElement("div",{key:item.id,style:{display:"flex",alignItems:"flex-start",gap:8,background:bg,borderRadius:12,padding:"10px",marginBottom:6,boxShadow:ck?"none":"0 1px 6px rgba(0,0,0,0.05)",border:iw&&!ck?"1.5px solid #fca5a533":ck?`1.5px solid ${cf.cl}33`:"1.5px solid transparent"}},
+              React.createElement("div",{onClick:()=>tgl(sel,item.id),style:{width:28,height:28,borderRadius:8,flexShrink:0,marginTop:1,border:ck?`2px solid ${cf.cl}`:"2px solid #d1d5db",background:ck?cf.cl:"#fff",display:"flex",alignItems:"center",justifyContent:"center",cursor:"pointer"}},ck&&React.createElement("span",{style:{color:"#fff",fontSize:15,fontWeight:700}},"✓")),
+              React.createElement("div",{style:{flex:1,minWidth:0}},ie?
+                React.createElement("input",{value:iet,onChange:e=>setIet(e.target.value),autoFocus:true,style:{width:"100%",padding:"6px 8px",border:"2px solid #7c3aed",borderRadius:8,fontSize:14,boxSizing:"border-box"},onKeyDown:e=>{if(e.key==="Enter")sIE(sel,item.id);if(e.key==="Escape")setIed(null)},onBlur:()=>sIE(sel,item.id)}):
+                React.createElement("span",{onClick:()=>{setIed(item.id);setIet(item.label)},style:{fontSize:14,color:ck?"#999":"#333",textDecoration:ck?"line-through":"none",lineHeight:1.5,cursor:"text",display:"block",wordBreak:"break-word",padding:"2px 0"}},item.label)),
+              !ie&&React.createElement("div",{style:{display:"flex",gap:3,flexShrink:0}},
+                React.createElement("button",{onClick:()=>mv(sel,item.id,-1),style:{background:"#f3f4f6",border:"1px solid #e5e7eb",borderRadius:8,width:34,height:34,cursor:"pointer",fontSize:16,color:"#555",display:"flex",alignItems:"center",justifyContent:"center"}},"▲"),
+                React.createElement("button",{onClick:()=>mv(sel,item.id,1),style:{background:"#f3f4f6",border:"1px solid #e5e7eb",borderRadius:8,width:34,height:34,cursor:"pointer",fontSize:16,color:"#555",display:"flex",alignItems:"center",justifyContent:"center"}},"▼"),
+                React.createElement("button",{onClick:()=>setDid(item.id),style:{background:"#fef2f2",border:"1px solid #fecaca",borderRadius:8,width:34,height:34,cursor:"pointer",fontSize:14,color:"#dc2626",display:"flex",alignItems:"center",justifyContent:"center"}},"✕")))}),
+          ia&&React.createElement("div",{style:{background:"#fff",borderRadius:12,padding:12,boxShadow:"0 1px 6px rgba(0,0,0,0.05)",border:`1.5px solid ${cf.cl}33`,marginBottom:6}},
+            hd&&React.createElement("select",{value:adv,onChange:e=>{setAdv(e.target.value);if(e.target.value!=="__custom__")setAft("")},style:{width:"100%",padding:"10px 12px",border:"2px solid #e5e7eb",borderRadius:10,fontSize:14,marginBottom:8,boxSizing:"border-box",background:"#fff"}},
+              React.createElement("option",{value:""},"-- 選択 --"),DDO[cat].map(o=>React.createElement("option",{key:o,value:o},o)),React.createElement("option",{value:"__custom__"},"✏️ 自由入力...")),
+            (!hd||adv==="__custom__")&&React.createElement("input",{value:aft,onChange:e=>setAft(e.target.value),placeholder:"項目を入力...",autoFocus:true,style:{width:"100%",padding:"10px 12px",border:"2px solid #e5e7eb",borderRadius:10,fontSize:14,marginBottom:8,boxSizing:"border-box"},onKeyDown:e=>{if(e.key==="Enter"){if(!hd)setAdv("__custom__");hAI(sel,cat)}}}),
+            React.createElement("div",{style:{display:"flex",gap:8}},
+              React.createElement("button",{onClick:()=>{if(!hd||adv==="__custom__")setAdv("__custom__");hAI(sel,cat)},style:{flex:1,padding:10,background:cf.cl,color:"#fff",border:"none",borderRadius:10,fontWeight:600,cursor:"pointer",fontSize:14}},"追加"),
+              React.createElement("button",{onClick:()=>{setAc(null);setAdv("");setAft("")},style:{padding:"10px 16px",background:"#f3f4f6",border:"none",borderRadius:10,cursor:"pointer",fontSize:14}},"閉じる"))))})),
+    React.createElement("div",{style:{position:"fixed",bottom:52,left:"50%",transform:"translateX(-50%)",width:"100%",maxWidth:480,background:"rgba(255,255,255,0.95)",backdropFilter:"blur(10px)",padding:"10px 16px 8px",borderTop:"1px solid #eee",display:"flex",gap:10,zIndex:50}},
+      React.createElement("button",{onClick:()=>setChk(p=>({...p,[sel]:{}})),style:{flex:1,padding:10,background:"#f3f4f6",border:"none",borderRadius:12,fontWeight:600,fontSize:13,cursor:"pointer",color:"#666"}},"リセット"),
+      prog.pct===100?React.createElement("button",{onClick:()=>{setSel(null);setView("list")},style:{flex:2,padding:10,background:"linear-gradient(135deg,#059669,#10b981)",color:"#fff",border:"none",borderRadius:12,fontWeight:700,fontSize:14,cursor:"pointer"}},"✓ 準備完了！"):
+      React.createElement("div",{style:{flex:2,padding:10,background:"#fee2e2",borderRadius:12,textAlign:"center",fontSize:13,fontWeight:600,color:"#dc2626"}},"残り "+(prog.t-prog.d)+" 項目")),
+    React.createElement(BN),
+    showPF&&React.createElement(PFM,{fd,setFd,eid,onSave:savePt,onClose:()=>setShowPF(false)}));
+}
+
+function PFM({fd,setFd,eid,onSave,onClose}){
+  const u=(k,v)=>setFd(p=>({...p,[k]:v}));
+  return React.createElement("div",{style:{position:"fixed",inset:0,background:"rgba(0,0,0,0.5)",display:"flex",alignItems:"flex-end",justifyContent:"center",zIndex:100}},
+    React.createElement("div",{style:{background:"#fff",borderRadius:"24px 24px 0 0",padding:"24px 20px 32px",width:"100%",maxWidth:480,maxHeight:"90vh",overflowY:"auto"}},
+      React.createElement("div",{style:{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:20}},
+        React.createElement("h2",{style:{fontSize:18,fontWeight:700,margin:0}},eid?"患者情報を編集":"患者を追加"),
+        React.createElement("button",{onClick:onClose,style:{background:"#f3f4f6",border:"none",borderRadius:20,width:36,height:36,fontSize:18,cursor:"pointer"}},"✕")),
+      [{k:"name",l:"患者名",ph:"例：山田 太郎"},{k:"time",l:"訪問時間",ph:"例：09:00"},{k:"addr",l:"住所",ph:"例：東京都○○区"}].map(f=>
+        React.createElement("div",{key:f.k,style:{marginBottom:14}},
+          React.createElement("label",{style:{fontSize:13,fontWeight:600,color:"#555",display:"block",marginBottom:4}},f.l),
+          React.createElement("input",{value:fd[f.k],onChange:e=>u(f.k,e.target.value),placeholder:f.ph,style:{width:"100%",padding:"10px 12px",border:"2px solid #e5e7eb",borderRadius:12,fontSize:15,boxSizing:"border-box"}}))),
+      React.createElement("div",{style:{marginBottom:14}},
+        React.createElement("label",{style:{fontSize:13,fontWeight:600,color:"#555",display:"block",marginBottom:6}},"訪問種別"),
+        React.createElement("div",{style:{display:"flex",gap:6,flexWrap:"wrap"}},VT.map(vt=>
+          React.createElement("button",{key:vt.id,onClick:()=>u("vt",vt.id),style:{padding:"8px 14px",borderRadius:10,border:fd.vt===vt.id?`2px solid ${vt.color}`:"2px solid #e5e7eb",background:fd.vt===vt.id?vt.bg:"#fff",color:fd.vt===vt.id?vt.color:"#666",fontWeight:600,fontSize:13,cursor:"pointer"}},vt.icon+" "+vt.label)))),
+      React.createElement("div",{style:{marginBottom:14,background:"#f9fafb",borderRadius:14,padding:14}},
+        React.createElement("label",{style:{fontSize:13,fontWeight:600,color:"#555",display:"block",marginBottom:10}},"⚡ 条件付き項目"),
+        [{k:"hf",l:"📠 訪問服薬指導あり"},{k:"bt",l:"🩸 定期血液検査あり"}].map(t=>
+          React.createElement("div",{key:t.k,style:{display:"flex",alignItems:"center",gap:10,marginBottom:10,cursor:"pointer"},onClick:()=>u(t.k,!fd[t.k])},
+            React.createElement("div",{style:{width:44,height:24,borderRadius:12,background:fd[t.k]?"#059669":"#d1d5db",position:"relative",flexShrink:0}},
+              React.createElement("div",{style:{width:20,height:20,borderRadius:10,background:"#fff",position:"absolute",top:2,left:fd[t.k]?22:2,transition:"left 0.2s",boxShadow:"0 1px 3px rgba(0,0,0,0.2)"}})),
+            React.createElement("span",{style:{fontSize:14}},t.l))),
+        fd.bt&&React.createElement("div",{style:{marginLeft:54,marginBottom:10}},
+          React.createElement("label",{style:{fontSize:12,color:"#666",display:"block",marginBottom:4}},"前回検査日"),
+          React.createElement("input",{type:"date",value:fd.lb,onChange:e=>u("lb",e.target.value),style:{padding:"8px 10px",border:"2px solid #e5e7eb",borderRadius:10,fontSize:14}})),
+        React.createElement("div",{style:{display:"flex",alignItems:"center",gap:10}},
+          React.createElement("span",{style:{fontSize:14}},"🪪 保険証更新月"),
+          React.createElement("select",{value:fd.im,onChange:e=>u("im",parseInt(e.target.value)),style:{padding:"8px 10px",border:"2px solid #e5e7eb",borderRadius:10,fontSize:14,background:"#fff"}},
+            React.createElement("option",{value:0},"設定なし"),[...Array(12)].map((_,i)=>React.createElement("option",{key:i+1,value:i+1},(i+1)+"月"))))),
+      [{k:"notes",l:"メモ",ph:"前回の状態や注意点"},{k:"orders",l:"医師の指示",ph:"確認すべき指示"}].map(f=>
+        React.createElement("div",{key:f.k,style:{marginBottom:14}},
+          React.createElement("label",{style:{fontSize:13,fontWeight:600,color:"#555",display:"block",marginBottom:4}},f.l),
+          React.createElement("textarea",{value:fd[f.k],onChange:e=>u(f.k,e.target.value),placeholder:f.ph,rows:3,style:{width:"100%",padding:"10px 12px",border:"2px solid #e5e7eb",borderRadius:12,fontSize:15,resize:"vertical",boxSizing:"border-box"}}))),
+      React.createElement("button",{onClick:onSave,style:{width:"100%",padding:14,background:"linear-gradient(135deg,#1e3a5f,#2d5a87)",color:"#fff",border:"none",borderRadius:14,fontSize:16,fontWeight:700,cursor:"pointer"}},eid?"保存":"追加")));
+}
+
+ReactDOM.render(React.createElement(App),document.getElementById("root"));
+</script>
+</body>
+</html>
